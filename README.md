@@ -1,101 +1,127 @@
-# EventBook
+# SureSlot
 
-EventBook is a full-stack event booking application featuring a robust backend with concurrency-safe seat decrements, a transactional outbox pattern, and role-based access control.
+**SureSlot** is a full-stack event ticketing and booking platform engineered for strict concurrency safety, crash-safe asynchronous email notifications, and ownership-based role access control.
 
-## 🚀 Features
+---
 
-- **Role-Based Access Control (RBAC):** Distinct roles for event organizers and attendees.
-- **Concurrency-Safe Seat Decrement:** Ensures tickets aren't oversold even during high traffic.
-- **Transactional Outbox:** Guarantees reliable asynchronous processing (e.g., sending emails).
-- **Payment Processing:** Integrated with Stripe for secure payments.
-- **Email Notifications:** Powered by Resend for onboarding and ticket confirmations.
-- **Background Jobs:** BullMQ and Redis are used for processing background queues efficiently.
+## Key Engineering Highlights
 
-## 🛠️ Tech Stack
+- **Zero Double-Booking Under Concurrent Load:** Seat reservations execute a single atomic conditional `UPDATE` inside a PostgreSQL transaction (`WHERE id = $eventId AND "availableSeats" >= $seats`), verified by parallel-request integration tests.
+- **Crash-Safe Transactional Outbox:** Booking writes and `OutboxEvent` records commit in the same `prisma.$transaction`. An outbox poller relays pending rows to BullMQ using the database row ID as `jobId` for deduplication.
+- **Idempotent Booking API:** Enforces `UNIQUE(customerId, idempotencyKey)` at the database level so client retries safely return the original confirmed booking instead of creating duplicates.
+- **JWT Authentication & Ownership-Based RBAC:** Separates `ORGANIZER` and `CUSTOMER` capabilities (`authenticate`, `authorize`, `requireEventOwner`) and validates all inputs with Zod schemas.
+- **Containerized Local Stack:** Includes `Dockerfile` and `docker-compose.yml` definitions for reproducible local execution alongside Jest + Supertest unit and integration test suites.
 
-### Frontend
-- **Framework:** React 19 + Vite
-- **Routing:** React Router DOM
-- **Icons:** Lucide React
-- **Language:** TypeScript
+---
 
-### Backend
-- **Runtime:** Node.js with Express
-- **Database:** PostgreSQL (via Prisma ORM)
-- **Caching & Queues:** Redis (Upstash) and BullMQ
-- **Authentication:** JWT (JSON Web Tokens) & bcrypt
-- **Emails:** Resend / Nodemailer
-- **Payments:** Stripe
-- **Language:** TypeScript
+## Architecture Overview
 
-## 📦 Project Structure
+```mermaid
+flowchart LR
+    UI["Frontend (React + TypeScript + Vite)"] -->|REST + JWT + Idempotency-Key| API["Express API (TypeScript)"]
+    API -->|Atomic Conditional UPDATE + Outbox INSERT| PG[("PostgreSQL (Prisma ORM)")]
+    POLLER["Outbox Poller (1s batch relay)"] -->|Polls unprocessed rows| PG
+    POLLER -->|addBulk with jobId = outbox.id| REDIS[("Redis + BullMQ")]
+    REDIS --> W1["Booking Confirmation Worker"]
+    REDIS --> W2["Booking Cancellation Worker"]
+    REDIS --> W3["Event Update Worker"]
+    W1 & W2 & W3 --> EMAIL["Email Delivery (Resend / Nodemailer)"]
+```
 
-This is a monorepo containing both the frontend and backend:
+---
 
-- `/frontend` - The Vite + React web application.
-- `/backend` - The Express API server.
-- `/Context` - Additional shared context/resources.
-- `render.yaml` - Deployment configuration for Render.
+## Repository Structure
 
-## 🚦 Getting Started
+```text
+CracktoBack/
+├── backend/
+│   ├── prisma/             # PostgreSQL schema, migrations, and seed script
+│   ├── scripts/            # Database health, queue, poller, and E2E simulation scripts
+│   ├── src/
+│   │   ├── config/         # Environment validation and Prisma client setup
+│   │   ├── controllers/    # HTTP request handlers (auth, events, bookings)
+│   │   ├── middleware/     # JWT auth, role authorization, owner guard, Zod validation
+│   │   ├── queue/          # BullMQ connection, queues, outboxPoller, and workers
+│   │   ├── routes/         # Express route definitions
+│   │   ├── schemas/        # Zod request/query validation schemas
+│   │   ├── services/       # Core transactional booking, event, and auth logic
+│   │   └── types/          # Typed error hierarchy and Express extensions
+│   ├── tests/
+│   │   ├── unit/           # Middleware and error-handler unit tests
+│   │   └── integration/    # Supertest + PostgreSQL concurrency & outbox tests
+│   ├── Dockerfile
+│   └── docker-compose.yml
+├── frontend/               # React 19 + TypeScript + Vite organizer & customer UI
+├── docs/                   # Architecture deep dive and REST API reference
+├── render.yaml             # Render deployment blueprint
+├── CONTRIBUTING.md
+└── LICENSE
+```
+
+---
+
+## Tech Stack
+
+- **Backend:** TypeScript, Node.js, Express, PostgreSQL, Prisma ORM, Redis (`ioredis`), BullMQ, Zod, JWT, bcrypt, Helmet, Resend, Nodemailer, Stripe
+- **Frontend:** React 19, TypeScript, Vite, React Router, Lucide React
+- **Testing & DevOps:** Jest, Supertest, Docker, Docker Compose, Render
+
+---
+
+## Getting Started
 
 ### Prerequisites
-- Node.js (v20+ recommended)
-- PostgreSQL database (e.g., Neon.tech)
-- Redis instance (e.g., Upstash)
-- Stripe Account (for payments)
-- Resend API Key (for emails)
+- Node.js 20+
+- PostgreSQL
+- Redis
 
-### 1. Clone the repository
-
+### 1. Clone the Repository
 ```bash
-git clone https://github.com/yourusername/EventBook.git
-cd EventBook
+git clone https://github.com/Kaushalpatil301/CracktoBack.git
+cd CracktoBack
 ```
 
 ### 2. Backend Setup
-
 ```bash
 cd backend
 npm install
-```
-
-Create a `.env` file in the `backend` directory and add the necessary environment variables:
-```env
-DATABASE_URL="your_postgresql_connection_string"
-REDIS_URL="your_redis_connection_string"
-JWT_SECRET="your_secret_key"
-STRIPE_SECRET_KEY="your_stripe_secret_key"
-SMTP_PASS="your_resend_api_key"
-```
-
-Run database migrations and start the server:
-```bash
+npm run generate
 npm run migrate:dev
 npm run dev
 ```
-*(The backend runs on http://localhost:3000 by default)*
+The API server starts on `http://localhost:3000`.
 
 ### 3. Frontend Setup
-
-Open a new terminal and navigate to the frontend directory:
 ```bash
 cd frontend
 npm install
-```
-
-Start the development server:
-```bash
 npm run dev
 ```
+The web application starts on `http://localhost:5173`.
 
-## 🚀 Deployment
+### 4. Docker Setup
+```bash
+cd backend
+docker compose up --build
+```
 
-The project includes a `render.yaml` file for easy deployment on [Render](https://render.com/). 
-1. Connect your GitHub repository to Render.
-2. Render will automatically detect the configuration and set up the backend service.
-3. Make sure to provide the required environment variables (Database URL, Redis URL, Resend Key) in the Render dashboard.
+---
 
-## 📝 License
+## Running Tests
 
-This project is licensed under the MIT License.
+```bash
+cd backend
+npm test
+```
+
+Additional technical details are documented in [docs/architecture.md](docs/architecture.md) and [docs/api.md](docs/api.md).
+
+---
+
+## Author
+
+**Kaushal Patil** · [GitHub](https://github.com/Kaushalpatil301) · [kaushalpatil301@gmail.com](mailto:kaushalpatil301@gmail.com)
+
+## License
+
+Distributed under the [MIT License](LICENSE).
