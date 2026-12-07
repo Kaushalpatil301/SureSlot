@@ -16,7 +16,7 @@ export default function MainLayout() {
     <div className="neo-container">
       <header className="neo-header">
         <Link to="/" className="neo-link-reset">
-          <h1>EventBook</h1>
+          <h1>SureSlot</h1>
         </Link>
         <nav className="neo-nav">
           {user ? (
